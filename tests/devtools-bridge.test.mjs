@@ -1,0 +1,328 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  buildDevToolsUrls,
+  classifyTarget,
+  createDevToolsBridge,
+  DEVICE_PRESETS,
+  findChromiumBrowser,
+  normalizeUrlKey,
+  resolveBrowserTarget
+} from '../lib/devtools-bridge.mjs';
+
+function createMockCdpClient() {
+  const closeListeners = new Set();
+  const eventListeners = new Set();
+  const sent = [];
+  let closed = false;
+
+  const handlers = new Map();
+
+  return {
+    sent,
+    get closed() { return closed; },
+    onCommand(method, fn) { handlers.set(method, fn); },
+    emitEvent(method, params) {
+      for (const fn of eventListeners) fn({ method, params });
+    },
+    onClose(fn) {
+      closeListeners.add(fn);
+      return () => closeListeners.delete(fn);
+    },
+    onEvent(fn) {
+      eventListeners.add(fn);
+      return () => eventListeners.delete(fn);
+    },
+    async send(method, params = {}) {
+      sent.push({ method, params });
+      if (handlers.has(method)) {
+        return handlers.get(method)(params);
+      }
+      return {};
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const fn of closeListeners) fn();
+    }
+  };
+}
+
+test('classifyTarget, buildDevToolsUrls, normalizeUrlKey, resolveBrowserTarget, and findChromiumBrowser', () => {
+  assert.equal(classifyTarget(null), 'skip');
+  assert.equal(classifyTarget({ id: '1', type: 'page', url: 'devtools://devtools/bundled/inspector.html' }), 'skip');
+  assert.equal(classifyTarget({ id: '2', type: 'page', title: 'My Chat - Antigravity', url: 'https://127.0.0.1:55300/c/abc' }), 'hub');
+  assert.equal(classifyTarget({ id: '3', type: 'page', title: 'Example Domain', url: 'https://example.com/' }), 'browser');
+  assert.equal(classifyTarget({ id: '4', type: 'webview', title: 'Webview', url: 'http://localhost:3000/' }), 'browser');
+  assert.equal(classifyTarget({ id: '5', type: 'iframe', url: 'https://example.com/' }), 'other');
+
+  const urls = buildDevToolsUrls({
+    id: 'page-1',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/page-1',
+    devtoolsFrontendUrl: '/devtools/inspector.html?ws=127.0.0.1:9222/devtools/page/page-1'
+  }, 9222);
+  assert.equal(urls.devtoolsUrl, 'devtools://devtools/bundled/inspector.html?ws=127.0.0.1:9222/devtools/page/page-1');
+  assert.equal(urls.httpDevtoolsUrl, 'http://127.0.0.1:9222/devtools/inspector.html?ws=127.0.0.1:9222/devtools/page/page-1');
+
+  assert.deepEqual(normalizeUrlKey('example.com/app?x=1'), {
+    exact: 'https://example.com/app?x=1',
+    pathKey: 'https://example.com/app',
+    origin: 'https://example.com'
+  });
+
+  const targetList = [
+    { id: 'hub-1', category: 'hub', url: 'https://127.0.0.1:55300/c/conv1' },
+    { id: 'web-a', category: 'browser', url: 'http://localhost:3000/home' },
+    { id: 'web-b', category: 'browser', url: 'http://localhost:5173/dashboard?tab=1' }
+  ];
+  assert.equal(resolveBrowserTarget(targetList, 'http://localhost:5173/dashboard?tab=1')?.id, 'web-b');
+  assert.equal(resolveBrowserTarget(targetList, 'http://localhost:5173/dashboard?tab=2')?.id, 'web-b');
+  assert.equal(resolveBrowserTarget(targetList, 'http://localhost:5173/other')?.id, 'web-b');
+  assert.equal(resolveBrowserTarget(targetList, '', 'web-b')?.id, 'web-b');
+
+  const chrome = findChromiumBrowser({
+    platform: 'darwin',
+    env: {},
+    exists: p => p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  });
+  assert.equal(chrome?.name, 'Google Chrome');
+  assert.equal(findChromiumBrowser({ platform: 'darwin', env: {}, exists: () => false }), null);
+});
+
+test('createDevToolsBridge handles target discovery, device emulation, external DevTools, and cleanup', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-shell-dt-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '55294\n/devtools/browser/abc\n', 'utf8');
+
+  const targetsPayload = [
+    {
+      id: 'hub-1',
+      type: 'page',
+      title: 'Chat - Antigravity',
+      url: 'https://127.0.0.1:55300/c/conv1',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:55294/devtools/page/hub-1'
+    },
+    {
+      id: 'dt-skip',
+      type: 'page',
+      title: 'DevTools',
+      url: 'devtools://devtools/bundled/inspector.html'
+    },
+    {
+      id: 'web-1',
+      type: 'page',
+      title: 'My App',
+      url: 'http://localhost:5173/dashboard',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:55294/devtools/page/web-1',
+      devtoolsFrontendUrl: '/devtools/inspector.html?ws=127.0.0.1:55294/devtools/page/web-1'
+    }
+  ];
+
+  const mockCdp = createMockCdpClient();
+  mockCdp.onCommand('Runtime.evaluate', ({ expression }) => {
+    if (expression.includes('innerWidth')) {
+      return { result: { value: { width: 720, height: 800 } } };
+    }
+    return { result: { type: 'undefined' } };
+  });
+
+  const spawned = [];
+  const bridge = createDevToolsBridge({
+    portFile,
+    platform: 'darwin',
+    env: {},
+    exists: p => p === portFile || p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    fetchImpl: async url => {
+      if (url.endsWith('/json/list')) {
+        return { ok: true, async json() { return targetsPayload; } };
+      }
+      if (url.includes('/devtools/inspector.html')) {
+        return { ok: false, status: 404 };
+      }
+      return { ok: false, status: 404 };
+    },
+    connectCdpImpl: async () => mockCdp,
+    spawnImpl(cmd, args, opts) {
+      spawned.push({ cmd, args, opts });
+      return { unref() {} };
+    }
+  });
+
+  try {
+    const listed = await bridge.listTargets();
+    assert.equal(listed.ok, true);
+    assert.equal(listed.targets.length, 2);
+    assert.equal(listed.targets[0].id, 'web-1'); // browser sorted ahead of hub
+    assert.equal(listed.targets[0].category, 'browser');
+    assert.equal(listed.targets[1].category, 'hub');
+
+    const attached = await bridge.attach();
+    assert.equal(attached.ok, true);
+    assert.equal(attached.target.id, 'web-1');
+    assert.equal(attached.status.attached, true);
+    assert.deepEqual(attached.status.nativeViewport, { width: 720, height: 800 });
+
+    assert.ok(mockCdp.sent.some(c => c.method === 'Page.enable'));
+    assert.equal(mockCdp.sent.some(c => c.method === 'Network.enable'), false);
+    assert.equal(mockCdp.sent.some(c => c.method === 'DOM.enable'), false);
+    assert.equal(mockCdp.sent.some(c => c.method === 'Overlay.enable'), false);
+
+    mockCdp.emitEvent('Page.frameNavigated', {
+      frame: { url: 'http://localhost:5173/settings', name: 'Settings' }
+    });
+    assert.equal(bridge.getStatus().target.url, 'http://localhost:5173/settings');
+    assert.equal(bridge.getStatus().target.title, 'Settings');
+
+    const ext = await bridge.openExternalDevTools('web-1');
+    assert.equal(ext.ok, true);
+    assert.equal(ext.method, 'chromium-devtools');
+    assert.equal(spawned.length, 1);
+    assert.match(spawned[0].args[0], /^devtools:\/\/devtools\/bundled\/inspector\.html\?ws=/);
+
+    // Device / Resolution Emulation
+    const presets = bridge.getDevicePresets();
+    assert.equal(presets, DEVICE_PRESETS);
+    assert.ok(presets.some(p => p.group === 'mobile'));
+    assert.ok(presets.some(p => p.group === 'tablet'));
+    assert.ok(presets.some(p => p.group === 'desktop'));
+
+    const emMobile = await bridge.applyEmulation({ presetId: 'iphone-15-pro', colorScheme: 'dark' });
+    assert.equal(emMobile.ok, true);
+    assert.equal(emMobile.emulation.width, 393);
+    assert.equal(emMobile.emulation.height, 852);
+    assert.equal(emMobile.emulation.deviceScaleFactor, 3);
+    assert.equal(emMobile.emulation.mobile, true);
+    assert.equal(emMobile.emulation.touch, true);
+    assert.equal(bridge.getStatus().emulation?.presetId, 'iphone-15-pro');
+
+    const metricsCalls = mockCdp.sent.filter(c => c.method === 'Emulation.setDeviceMetricsOverride');
+    assert.equal(metricsCalls.length, 1);
+    assert.equal(metricsCalls[0].params.screenOrientation.type, 'portraitPrimary');
+    assert.equal(metricsCalls[0].params.screenOrientation.angle, 0);
+    assert.ok(mockCdp.sent.some(c => c.method === 'Emulation.setTouchEmulationEnabled' && c.params.enabled === true));
+    assert.ok(mockCdp.sent.some(c => c.method === 'Emulation.setEmitTouchEventsForMouse' && c.params.enabled === true));
+    assert.ok(mockCdp.sent.some(c => c.method === 'Emulation.setUserAgentOverride' && c.params.userAgent.includes('iPhone')));
+    assert.ok(mockCdp.sent.some(c => c.method === 'Emulation.setEmulatedMedia' && c.params.features?.[0]?.value === 'dark'));
+
+    // Auto-scale down for 1440px wide desktop inside 720px native viewport -> 0.5
+    const emDesktop = await bridge.applyEmulation({ presetId: 'desktop-1440' });
+    assert.equal(emDesktop.emulation.appliedScale, 0.5);
+    const desktopMetrics = mockCdp.sent.filter(c => c.method === 'Emulation.setDeviceMetricsOverride').at(-1);
+    assert.equal(desktopMetrics.params.screenOrientation.type, 'landscapePrimary');
+    assert.equal(desktopMetrics.params.screenOrientation.angle, 90);
+
+    const clearedEm = await bridge.clearEmulation();
+    assert.equal(clearedEm.ok, true);
+    assert.equal(bridge.getStatus().emulation, null);
+    assert.ok(mockCdp.sent.some(c => c.method === 'Emulation.clearDeviceMetricsOverride'));
+
+    // handleBridgeAction URL-based routing for built-in browser toolbar
+    const presetsRes = await bridge.handleBridgeAction('emulation.presets');
+    assert.equal(presetsRes.ok, true);
+    assert.equal(presetsRes.presets, DEVICE_PRESETS);
+
+    const bridgeApply = await bridge.handleBridgeAction('emulation.apply', {
+      url: 'http://localhost:5173/dashboard',
+      presetId: 'pixel-8',
+      orientation: 'landscape'
+    });
+    assert.equal(bridgeApply.ok, true);
+    assert.equal(bridgeApply.emulation.width, 915);
+    assert.equal(bridgeApply.emulation.height, 412);
+    assert.equal(bridgeApply.emulation.orientation, 'landscape');
+    assert.equal(bridgeApply.emulation.presetId, 'pixel-8');
+    const landMetric = mockCdp.sent.filter(c => c.method === 'Emulation.setDeviceMetricsOverride').at(-1);
+    assert.equal(landMetric.params.screenOrientation.angle, 90);
+
+    const bridgeRotate = await bridge.handleBridgeAction('emulation.rotate', {
+      url: 'http://localhost:5173/dashboard'
+    });
+    assert.equal(bridgeRotate.ok, true);
+    assert.equal(bridgeRotate.emulation.width, 412);
+    assert.equal(bridgeRotate.emulation.height, 915);
+    assert.equal(bridgeRotate.emulation.orientation, 'portrait');
+    assert.equal(bridgeRotate.emulation.presetId, 'pixel-8');
+    assert.ok(mockCdp.sent.some(c => c.method === 'Runtime.evaluate' && c.params.expression?.includes('orientationchange')));
+
+    const bridgeStatus = await bridge.handleBridgeAction('emulation.status', {
+      url: 'http://localhost:5173/dashboard'
+    });
+    assert.equal(bridgeStatus.ok, true);
+    assert.equal(bridgeStatus.attached, true);
+    assert.equal(bridgeStatus.emulation.presetId, 'pixel-8');
+    assert.equal(bridgeStatus.emulation.orientation, 'portrait');
+
+    const bridgeUrl = await bridge.handleBridgeAction('devtools.getUrl', {
+      url: 'http://localhost:5173/dashboard'
+    });
+    assert.equal(bridgeUrl.ok, true);
+    assert.match(bridgeUrl.devtoolsUrl, /^devtools:\/\//);
+
+    const bridgeExt = await bridge.handleBridgeAction('devtools.openExternal', {
+      url: 'http://localhost:5173/dashboard'
+    });
+    assert.equal(bridgeExt.ok, true);
+
+    const unknownRes = await bridge.handleBridgeAction('unknown.action');
+    assert.equal(unknownRes.ok, false);
+    assert.match(unknownRes.error, /Unknown bridge action/);
+
+    // Keep emulation active before dispose to verify dispose clears emulation and closes CDP cleanly
+    await bridge.dispose();
+    assert.equal(mockCdp.closed, true);
+    assert.equal(bridge.getStatus().attached, false);
+    assert.equal(mockCdp.sent.filter(c => c.method === 'Emulation.clearDeviceMetricsOverride').length >= 2, true);
+  } finally {
+    await bridge.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('openExternalDevTools handles SSH and missing-browser fallbacks cleanly', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-shell-dt-ext-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '55294\n/devtools/browser/abc\n', 'utf8');
+
+  try {
+    const fetchMock = async () => ({
+      ok: true,
+      async json() {
+        return [{
+          id: 'web-1',
+          type: 'page',
+          title: 'Test',
+          url: 'https://example.com/',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:55294/devtools/page/web-1'
+        }];
+      }
+    });
+
+    const sshBridge = createDevToolsBridge({
+      portFile,
+      platform: 'darwin',
+      env: { SSH_CONNECTION: '1.2.3.4 22 5.6.7.8 22' },
+      fetchImpl: fetchMock
+    });
+    const sshRes = await sshBridge.openExternalDevTools();
+    assert.equal(sshRes.ok, false);
+    assert.equal(sshRes.reason, 'remote-ssh');
+    assert.match(sshRes.devtoolsUrl, /^devtools:\/\//);
+
+    const noBrowserBridge = createDevToolsBridge({
+      portFile,
+      platform: 'linux',
+      env: {},
+      exists: p => p === portFile,
+      fetchImpl: fetchMock
+    });
+    const noBrowserRes = await noBrowserBridge.openExternalDevTools();
+    assert.equal(noBrowserRes.ok, false);
+    assert.equal(noBrowserRes.reason, 'no-browser');
+    assert.match(noBrowserRes.devtoolsUrl, /^devtools:\/\//);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

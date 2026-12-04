@@ -1,0 +1,386 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import vm from 'node:vm';
+import { createSettingsStore, DEFAULT_SETTINGS } from '../lib/settings.mjs';
+import { buildInjectedSource, isHubTarget, isLoopbackHttpsPage } from '../lib/cdp-host.mjs';
+import { startSidecarWebUi } from '../lib/web-ui.mjs';
+
+test('settings store persists, sanitizes, and notifies subscribers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-shell-settings-'));
+  try {
+    const store = createSettingsStore(dir);
+    assert.deepEqual(store.get(), DEFAULT_SETTINGS);
+
+    const events = [];
+    const unsubscribe = store.subscribe(next => events.push(next));
+
+    const updated = store.set({
+      sidebarHoverRail: false,
+      enabled: 'not-a-boolean',
+      unknownKey: 123
+    });
+    assert.deepEqual(updated, {
+      enabled: true,
+      sidebarHoverRail: false,
+      topBarUnifiedTabs: true,
+      browserToolbar: true
+    });
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0], updated);
+
+    const reloaded = createSettingsStore(dir);
+    assert.deepEqual(reloaded.get(), updated);
+
+    unsubscribe();
+    store.set({ topBarUnifiedTabs: false });
+    assert.equal(events.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cdp-host target filters and buildInjectedSource produce valid deterministic JS', () => {
+  assert.equal(
+    isLoopbackHttpsPage({ type: 'page', url: 'https://127.0.0.1:55300/c/abc' }),
+    true
+  );
+  assert.equal(
+    isLoopbackHttpsPage({ type: 'iframe', url: 'https://127.0.0.1:55300/c/abc' }),
+    false
+  );
+  assert.equal(
+    isLoopbackHttpsPage({ type: 'page', url: 'https://example.com/' }),
+    false
+  );
+
+  assert.equal(
+    isHubTarget({
+      type: 'page',
+      title: 'My Chat - Project - Antigravity',
+      url: 'https://127.0.0.1:55300/c/conv_123'
+    }),
+    true
+  );
+  for (const nativePath of ['/customizations', '/automations', '/plugins', '/settings']) {
+    assert.equal(
+      isHubTarget({
+        type: 'page',
+        title: 'Some View',
+        url: `https://127.0.0.1:55300${nativePath}`
+      }),
+      true
+    );
+  }
+  assert.equal(
+    isHubTarget({
+      type: 'page',
+      title: 'External Plugin Page',
+      url: 'https://127.0.0.1:55300/powertools'
+    }),
+    false
+  );
+  assert.equal(
+    isHubTarget({
+      type: 'page',
+      title: 'Random Dev Server',
+      url: 'https://localhost:3000/'
+    }),
+    false
+  );
+
+  const built1 = buildInjectedSource({ version: '0.1.0' });
+  const built2 = buildInjectedSource({ version: '0.1.0' });
+  assert.equal(built1.bundleHash, built2.bundleHash);
+  assert.match(built1.bundleHash, /^[0-9a-f]{16}$/);
+  assert.doesNotThrow(() => new Function(built1.source));
+});
+
+function createMinimalFakeDom() {
+  const docListeners = new Map();
+  const makeEl = tag => {
+    const attrs = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      isConnected: true,
+      style: {
+        setProperty() {},
+        removeProperty() {}
+      },
+      classList: {
+        add() {},
+        remove() {},
+        contains() { return false; }
+      },
+      children,
+      parentNode: null,
+      textContent: '',
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(child) {
+        child.parentNode = el;
+        children.push(child);
+        return child;
+      },
+      remove() {
+        el.isConnected = false;
+        if (el.parentNode) {
+          const idx = el.parentNode.children.indexOf(el);
+          if (idx >= 0) el.parentNode.children.splice(idx, 1);
+          el.parentNode = null;
+        }
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      addEventListener() {},
+      removeEventListener() {},
+      closest() { return null; }
+    };
+    return el;
+  };
+
+  const doc = {
+    documentElement: makeEl('html'),
+    head: makeEl('head'),
+    body: makeEl('body'),
+    activeElement: null,
+    createElement: makeEl,
+    querySelector(sel) {
+      if (sel.startsWith('style[')) {
+        const attr = sel.slice(6, -1);
+        return doc.head.children.find(c => c.hasAttribute(attr)) || null;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    }
+  };
+  return doc;
+}
+
+test('client-runtime boots in isolated global, updates options, and disposes cleanly', () => {
+  const doc = createMinimalFakeDom();
+  const { source, bundleHash } = buildInjectedSource({
+    version: '0.1.0',
+    settingsObj: { enabled: true, sidebarHoverRail: true, topBarUnifiedTabs: true, browserToolbar: true }
+  });
+
+  const intervals = new Set();
+  const bridgeCalls = [];
+  const sandbox = {
+    document: doc,
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/c/test-conv' },
+    console,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    setInterval(fn, ms) {
+      const id = setInterval(fn, ms);
+      intervals.add(id);
+      return id;
+    },
+    clearInterval(id) {
+      intervals.delete(id);
+      clearInterval(id);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    __agyShellBridge(raw) {
+      bridgeCalls.push(JSON.parse(raw));
+    },
+    __otherPlugin: { sentinel: 'untouched' }
+  };
+  sandbox.window = sandbox;
+  sandbox.top = sandbox;
+  doc.defaultView = sandbox;
+
+  vm.runInNewContext(source, sandbox);
+
+  try {
+    assert.ok(sandbox.__agyShell, 'globalThis.__agyShell should be initialized');
+    assert.equal(sandbox.__agyShell.bundleHash, bundleHash);
+    const st = sandbox.__agyShell.status();
+    assert.equal(st.healthy, true);
+    assert.deepEqual({ ...st.featureStates }, {
+      sidebarHoverRail: 'native',
+      topBarUnifiedTabs: 'idle',
+      browserToolbar: 'idle'
+    });
+    assert.deepEqual({ ...sandbox.__agyShell.getOptions() }, {
+      enabled: true,
+      sidebarHoverRail: true,
+      topBarUnifiedTabs: true,
+      browserToolbar: true
+    });
+
+    const updated = sandbox.__agyShell.setOptions({ sidebarHoverRail: false, browserToolbar: false });
+    assert.equal(updated.sidebarHoverRail, false);
+    assert.equal(updated.browserToolbar, false);
+    assert.equal(sandbox.__agyShell.getOptions().sidebarHoverRail, false);
+    assert.equal(sandbox.__agyShell.getOptions().browserToolbar, false);
+
+    sandbox.__agyShell.dispose();
+    assert.equal(sandbox.__agyShell, undefined);
+    assert.equal(sandbox.__agyShellBoot, undefined);
+    assert.deepEqual(sandbox.__otherPlugin, { sentinel: 'untouched' });
+    assert.equal(intervals.size, 0);
+  } finally {
+    for (const id of intervals) clearInterval(id);
+  }
+});
+
+test('web-ui enforces token auth, handles settings, reinject, relaunch, and error paths', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-shell-web-'));
+  let close = null;
+  let closeNoRelaunch = null;
+  try {
+    const store = createSettingsStore(dir);
+    let pushed = null;
+    let reinjected = 0;
+    let relaunched = 0;
+
+    close = await startSidecarWebUi({
+      port: 0,
+      token: 'secret-token',
+      version: '0.1.0',
+      getState: () => ({
+        settings: store.get(),
+        health: {
+          connected: true,
+          connectionState: 'connected',
+          windowCount: 1,
+          debugPort: 55294,
+          bundleHash: '0123456789abcdef',
+          lastError: ''
+        },
+        launch: {
+          platform: 'darwin',
+          remoteSsh: false,
+          canRelaunch: true,
+          relaunchInProgress: false,
+          manualCommand: 'open -a Antigravity --args --remote-debugging-port=0'
+        }
+      }),
+      onSettingsChange: async patch => {
+        const next = store.set(patch);
+        pushed = next;
+        return { settings: next, health: { connected: true, connectionState: 'connected', windowCount: 1 } };
+      },
+      onReinject: async () => {
+        reinjected++;
+      },
+      onRelaunch: async () => {
+        relaunched++;
+        return { ok: true, reason: 'scheduled', message: 'scheduled' };
+      }
+    });
+
+    const htmlRes = await fetch(`${close.origin}/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /Agy Shell/);
+    assert.match(html, /内置浏览器顶栏设备分辨率与 DevTools/);
+    assert.doesNotMatch(html, /data-main-tab/);
+    assert.doesNotMatch(html, /panel-devtools/);
+    assert.doesNotMatch(html, /powertools/i);
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      assert.doesNotThrow(() => new Function(m[1]));
+    }
+
+    const preloadRes = await fetch(`${close.origin}/preload.js`);
+    assert.equal(preloadRes.status, 200);
+
+    const notFoundRes = await fetch(`${close.origin}/unknown`);
+    assert.equal(notFoundRes.status, 404);
+
+    const unauthRes = await fetch(`${close.origin}/api/status`);
+    assert.equal(unauthRes.status, 401);
+
+    const unauthRelaunch = await fetch(`${close.origin}/api/relaunch`, { method: 'POST', body: '{}' });
+    assert.equal(unauthRelaunch.status, 401);
+
+    const statusRes = await fetch(`${close.origin}/api/status`, {
+      headers: { 'x-sidecar-token': 'secret-token' }
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.settings.enabled, true);
+    assert.equal(statusJson.launch.canRelaunch, true);
+
+    const invalidJsonRes = await fetch(`${close.origin}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: '{bad-json'
+    });
+    assert.equal(invalidJsonRes.status, 400);
+
+    const badPatch = await fetch(`${close.origin}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: JSON.stringify({ sidebarHoverRail: 'yes' })
+    });
+    assert.equal(badPatch.status, 400);
+
+    const goodPatch = await fetch(`${close.origin}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: JSON.stringify({ sidebarHoverRail: false })
+    });
+    assert.equal(goodPatch.status, 200);
+    const patchJson = await goodPatch.json();
+    assert.equal(patchJson.settings.sidebarHoverRail, false);
+    assert.deepEqual(pushed, {
+      enabled: true,
+      sidebarHoverRail: false,
+      topBarUnifiedTabs: true,
+      browserToolbar: true
+    });
+
+    const reinjectRes = await fetch(`${close.origin}/api/reinject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: '{}'
+    });
+    assert.equal(reinjectRes.status, 200);
+    assert.equal(reinjected, 1);
+
+    const relaunchRes = await fetch(`${close.origin}/api/relaunch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: '{}'
+    });
+    assert.equal(relaunchRes.status, 200);
+    const relaunchJson = await relaunchRes.json();
+    assert.equal(relaunched, 1);
+    assert.equal(relaunchJson.relaunch.ok, true);
+    assert.equal(relaunchJson.relaunch.reason, 'scheduled');
+
+    const removedDtRes = await fetch(`${close.origin}/api/devtools/targets`, {
+      headers: { 'x-sidecar-token': 'secret-token' }
+    });
+    assert.equal(removedDtRes.status, 404);
+
+    closeNoRelaunch = await startSidecarWebUi({
+      port: 0,
+      version: '0.1.0',
+      getState: () => ({ settings: store.get(), health: {} })
+    });
+    const noRelaunchRes = await fetch(`${closeNoRelaunch.origin}/api/relaunch`, { method: 'POST', body: '{}' });
+    assert.equal(noRelaunchRes.status, 501);
+  } finally {
+    if (close) await close();
+    if (closeNoRelaunch) await closeNoRelaunch();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

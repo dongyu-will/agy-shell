@@ -1,0 +1,12 @@
+{
+  "name": "agy-shell",
+  "displayName": "Agy Shell",
+  "version": "0.1.0",
+  "description": "Antigravity native workspace shell enhancements: collapsed 48px sidebar icon rail with hover flyout overlay, unified top-bar tabs for maximized side panel, and built-in browser device resolution & external DevTools toolbar.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Agy Shell settings panel",
+    "Check Agy Shell runtime status",
+    "Toggle sidebar hover rail or top-bar unified tabs"
+  ]
+}

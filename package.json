@@ -1,0 +1,30 @@
+{
+  "name": "agy-shell",
+  "version": "0.1.0",
+  "description": "Zero-dependency native workspace shell enhancements for Antigravity: 48px sidebar hover rail, unified top-bar tabs, and built-in browser device resolution & external DevTools.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "cdp",
+    "devtools",
+    "ui"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dongyu-will/agy-shell.git"
+  },
+  "homepage": "https://github.com/dongyu-will/agy-shell#readme",
+  "bugs": {
+    "url": "https://github.com/dongyu-will/agy-shell/issues"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "launch": "bash scripts/launch-antigravity.sh"
+  }
+}
