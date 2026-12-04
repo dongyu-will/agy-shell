@@ -596,3 +596,15 @@ test('empty and new conversations stay visible when side panel is maximized', ()
 
   topbar.dispose();
 });
+
+test('maximized topbar stylesheet enforces no-drag and keeps active side-panel close button visible', () => {
+  const { doc } = createTopBarMockDoc();
+  const topbar = createTopBarUnifiedTabs(doc);
+  const css = doc.querySelector('style[data-agy-topbar-tabs-style]')?.textContent || '';
+
+  assert.match(css, /html\[data-agy-unified-topbar="maximized"\] \[data-side-panel-strip\] > :not\(\[data-testid="side-panel-drag-spacer"\]\)[\s\S]*app-region:\s*no-drag\s*!important/);
+  assert.match(css, /html\[data-agy-unified-topbar="maximized"\]:not\(\[data-agy-topbar-view="main-chat"\]\)[\s\S]*\.agy-hover-actions\s*\{\s*opacity:\s*1\s*!important;/);
+  assert.match(css, /html\[data-agy-unified-topbar="maximized"\] \[data-side-panel-strip\] \.agy-aux-tab > \.agy-hover-actions > button[\s\S]*pointer-events:\s*auto\s*!important/);
+
+  topbar.dispose();
+});
