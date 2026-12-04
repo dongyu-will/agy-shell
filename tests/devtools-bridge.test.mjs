@@ -326,3 +326,57 @@ test('openExternalDevTools handles SSH and missing-browser fallbacks cleanly', a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('handleBridgeAction reconnects and retries once when CDP socket closes mid-command', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-shell-dt-retry-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '55294\n/devtools/browser/abc\n', 'utf8');
+
+  let connectCount = 0;
+  const staleCdp = createMockCdpClient();
+  staleCdp.onCommand('Emulation.setDeviceMetricsOverride', () => {
+    throw new Error('CDP socket closed');
+  });
+
+  const freshCdp = createMockCdpClient();
+  freshCdp.onCommand('Runtime.evaluate', ({ expression }) => {
+    if (expression.includes('innerWidth')) {
+      return { result: { value: { width: 800, height: 600 } } };
+    }
+    return { result: { type: 'undefined' } };
+  });
+
+  const bridge = createDevToolsBridge({
+    portFile,
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return [{
+          id: 'web-1',
+          type: 'page',
+          title: 'App',
+          url: 'http://localhost:3001/',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:55294/devtools/page/web-1'
+        }];
+      }
+    }),
+    connectCdpImpl: async () => {
+      connectCount += 1;
+      return connectCount === 1 ? staleCdp : freshCdp;
+    }
+  });
+
+  try {
+    const res = await bridge.handleBridgeAction('emulation.apply', {
+      url: 'http://localhost:3001/',
+      presetId: 'iphone-15-pro'
+    });
+    assert.equal(res.ok, true);
+    assert.equal(connectCount, 2);
+    assert.equal(staleCdp.closed, true);
+    assert.equal(res.emulation.width, 393);
+  } finally {
+    await bridge.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

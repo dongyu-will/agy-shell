@@ -345,3 +345,75 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
   assert.equal(urlBar.querySelector('[data-agy-browser-toolbar="true"]'), null);
   assert.equal(doc.querySelector('style[data-agy-browser-toolbar-style]'), null);
 });
+
+test('browser toolbar sync does not rebuild preset chips or clobber inputs, and ignores stale status responses', async () => {
+  const { doc, urlBar } = createBtMockDoc('http://localhost:3001/');
+  let resolveSlowStatus = null;
+  let activeEmulation = null;
+  let statusCallCount = 0;
+
+  const toolbar = createBrowserToolbar(doc, {
+    enabled: () => true,
+    callBridge: async (action, params) => {
+      if (action === 'emulation.status') {
+        statusCallCount += 1;
+        if (statusCallCount === 2) {
+          return new Promise(resolve => {
+            resolveSlowStatus = resolve;
+          });
+        }
+        return { ok: true, attached: Boolean(activeEmulation), emulation: activeEmulation };
+      }
+      if (action === 'emulation.apply') {
+        activeEmulation = {
+          presetId: params.presetId || '',
+          label: 'iPhone 15 Pro',
+          width: params.width || 393,
+          height: params.height || 852,
+          orientation: 'portrait',
+          deviceScaleFactor: 3,
+          colorScheme: 'auto'
+        };
+        return { ok: true, emulation: activeEmulation };
+      }
+      return { ok: true };
+    }
+  });
+
+  await new Promise(r => setTimeout(r, 10));
+  const trigger = urlBar.querySelector('[data-testid="agy-browser-device-trigger"]');
+  trigger.click();
+
+  const popover = doc.body.querySelector('[data-agy-browser-popover="true"]');
+  const mobileTab = popover.querySelector('[data-preset-group="mobile"]');
+  mobileTab.click();
+  const chipBefore = popover.querySelector('[data-preset-id="iphone-15-pro"]');
+  assert.ok(chipBefore);
+
+  // Focus width input and edit value; repeated sync() must not rebuild chips or clobber input
+  const wInput = popover.querySelector('[data-testid="agy-browser-input-w"]');
+  wInput.value = '480';
+  doc.activeElement = wInput;
+
+  toolbar.sync();
+  toolbar.sync();
+  toolbar.sync();
+
+  const chipAfter = popover.querySelector('[data-preset-id="iphone-15-pro"]');
+  assert.equal(chipBefore, chipAfter);
+  assert.equal(wInput.value, '480');
+  doc.activeElement = null;
+
+  // Click preset while slow openPopover emulation.status is still in-flight
+  chipAfter.click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(toolbar.mode, 'emulating');
+
+  // Resolve stale status response with null emulation; newer selection must be preserved
+  resolveSlowStatus?.({ ok: true, attached: false, emulation: null });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(toolbar.mode, 'emulating');
+  assert.equal(chipAfter.classList.contains('active'), true);
+
+  toolbar.dispose();
+});

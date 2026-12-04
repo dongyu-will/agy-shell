@@ -304,3 +304,30 @@ test('pointerdown inside nav during floating width transition does not collapse 
 
   rail.dispose();
 });
+
+test('repeated sidebar rail sync in collapsed mode avoids redundant root style and attr writes', () => {
+  const { doc } = createSidebarMockDoc();
+  const rail = createSidebarHoverRail(doc, { openDelayMs: 10, closeDelayMs: 10 });
+  assert.equal(rail.mode, 'collapsed');
+
+  let attrWrites = 0;
+  let styleWrites = 0;
+  const origSetAttr = doc.documentElement.setAttribute.bind(doc.documentElement);
+  const origSetProp = doc.documentElement.style.setProperty.bind(doc.documentElement.style);
+  doc.documentElement.setAttribute = (k, v) => {
+    attrWrites += 1;
+    origSetAttr(k, v);
+  };
+  doc.documentElement.style.setProperty = (k, v) => {
+    styleWrites += 1;
+    origSetProp(k, v);
+  };
+
+  rail.sync();
+  rail.sync();
+  rail.sync();
+
+  assert.equal(attrWrites, 0);
+  assert.equal(styleWrites, 0);
+  rail.dispose();
+});
