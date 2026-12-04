@@ -17,6 +17,7 @@ function createMockElement(tagName, doc) {
     const s = sel.trim();
     if (!s) return false;
     if (s === ':hover') return Boolean(el.hovered);
+    if (s === ':focus-visible') return Boolean(el.focusVisible);
     if (/^[a-z][a-z0-9-]*$/i.test(s)) return el.tagName === s.toUpperCase();
     if (s.startsWith('.')) return classes.has(s.slice(1));
     const tagAttr = s.match(/^([a-z0-9-]+)\[([^\]=]+)(?:="([^"]*)")?\]$/i);
@@ -31,6 +32,10 @@ function createMockElement(tagName, doc) {
       const [, name, val] = attrMatch;
       if (!attrs.has(name)) return false;
       return val === undefined ? true : attrs.get(name) === val;
+    }
+    if (/^(?:\[[^\]]+\])+$/.test(s)) {
+      const parts = s.match(/\[[^\]]+\]/g) || [];
+      return parts.every(part => matchesSimple(part));
     }
     const roleSplit = s.match(/^(\[[^\]]+\])\s+(\[[^\]]+\])$/);
     if (roleSplit) {
@@ -759,6 +764,244 @@ test('focusout originating outside floating surface does not close floating rail
   doc.dispatchEvent({ type: 'focusout', target: navBtn });
   await wait(80);
   assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('ghost-open is prevented when pointer un-hovers before openDelayMs expires', async () => {
+  const { doc, slot } = createSidebarMockDoc();
+  const rail = createSidebarHoverRail(doc, { openDelayMs: 40, closeDelayMs: 15 });
+
+  await wait(360);
+  slot.hovered = true;
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  slot.hovered = false;
+  await wait(60);
+  assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('outside content container halo and WebContentsView pointerout close floating rail', async () => {
+  const { doc, slot, inner } = createSidebarMockDoc();
+  inner.rect = { left: 0, top: 0, width: 256, height: 600, right: 256, bottom: 600 };
+  const mainBody = doc.createElement('div');
+  mainBody.setAttribute('data-main-content-body', 'true');
+  doc.body.appendChild(mainBody);
+
+  const rail = createSidebarHoverRail(doc, { openDelayMs: 10, closeDelayMs: 15 });
+  await wait(360);
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'pointermove', clientX: 258, clientY: 120, target: mainBody });
+  await wait(35);
+  assert.equal(rail.mode, 'collapsed');
+
+  await wait(360);
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'pointerout', target: mainBody, relatedTarget: null, clientX: 265, clientY: 120 });
+  await wait(35);
+  assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('moving from nav into clipped top slot strip closes floating rail', async () => {
+  const { doc, slot, nav } = createSidebarMockDoc();
+  const rail = createSidebarHoverRail(doc, { openDelayMs: 10, closeDelayMs: 15 });
+
+  await wait(360);
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'pointerout', target: nav, relatedTarget: slot, clientX: 20, clientY: 38 });
+  await wait(35);
+  assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('floating watchdog collapses rail when menu closes and Radix restores focus-visible to nav trigger', async () => {
+  const { doc, slot, nav } = createSidebarMockDoc();
+  const triggerBtn = doc.createElement('button');
+  nav.appendChild(triggerBtn);
+
+  const rail = createSidebarHoverRail(doc, {
+    openDelayMs: 10,
+    closeDelayMs: 15,
+    staleFloatingGraceMs: 25,
+    watchdogIntervalMs: 25
+  });
+
+  await wait(360);
+  slot.hovered = true;
+  nav.hovered = true;
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  const menu = doc.createElement('div');
+  menu.setAttribute('role', 'menu');
+  doc.body.appendChild(menu);
+
+  slot.hovered = false;
+  nav.hovered = false;
+  menu.remove();
+  triggerBtn.focusVisible = true;
+  doc.activeElement = triggerBtn;
+
+  await wait(110);
+  assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('right-click inside nav does not stick pointerDownInsideFloating and wheel outside closes rail', async () => {
+  const { doc, slot, nav } = createSidebarMockDoc();
+  const mainBody = doc.createElement('div');
+  mainBody.setAttribute('data-main-content-body', 'true');
+  doc.body.appendChild(mainBody);
+
+  const rail = createSidebarHoverRail(doc, { openDelayMs: 10, closeDelayMs: 15 });
+  await wait(360);
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'pointerdown', button: 2, clientX: 80, clientY: 120, target: nav });
+  doc.dispatchEvent({ type: 'pointermove', clientX: 400, clientY: 120, buttons: 1, target: mainBody });
+  await wait(35);
+  assert.equal(rail.mode, 'collapsed');
+
+  await wait(360);
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'wheel', clientX: 80, clientY: 120, target: nav });
+  await wait(30);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'wheel', clientX: 400, clientY: 120, target: mainBody });
+  await wait(35);
+  assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('abandoned drag and unmounted focused element are recovered by floating watchdog', async () => {
+  const { doc, slot, nav } = createSidebarMockDoc();
+  const rail = createSidebarHoverRail(doc, {
+    openDelayMs: 10,
+    closeDelayMs: 15,
+    staleFloatingGraceMs: 25,
+    staleDragGraceMs: 45,
+    watchdogIntervalMs: 20
+  });
+
+  doc.dispatchEvent({ type: 'dragenter', target: slot });
+  assert.equal(rail.mode, 'floating');
+
+  await wait(20);
+  doc.dispatchEvent({ type: 'dragover', target: nav });
+  assert.equal(rail.mode, 'floating');
+
+  await wait(110);
+  assert.equal(rail.mode, 'collapsed');
+
+  const focusBtn = doc.createElement('button');
+  focusBtn.focusVisible = true;
+  nav.appendChild(focusBtn);
+  doc.activeElement = focusBtn;
+  doc.dispatchEvent({ type: 'focusin', target: focusBtn });
+  assert.equal(rail.mode, 'floating');
+
+  focusBtn.remove();
+  doc.activeElement = doc.body;
+  await wait(90);
+  assert.equal(rail.mode, 'collapsed');
+
+  rail.dispose();
+});
+
+test('false-lock hardening ignores pre-existing triggers, orphaned aria-controls, outside-controlled popups, and non-sidebar dialogs', async () => {
+  const { doc, slot, nav } = createSidebarMockDoc();
+
+  const preTrigger = doc.createElement('button');
+  preTrigger.setAttribute('aria-haspopup', 'menu');
+  preTrigger.setAttribute('aria-expanded', 'true');
+  nav.appendChild(preTrigger);
+
+  const rail = createSidebarHoverRail(doc, { openDelayMs: 10, closeDelayMs: 15 });
+  await wait(360);
+  doc.dispatchEvent({ type: 'pointermove', clientX: 20, clientY: 120, target: slot });
+  await wait(25);
+  assert.equal(rail.mode, 'floating');
+
+  doc.dispatchEvent({ type: 'pointermove', clientX: 400, clientY: 120, target: doc.body });
+  await wait(35);
+  assert.equal(rail.mode, 'collapsed');
+  preTrigger.remove();
+
+  const orphanTrigger = doc.createElement('button');
+  orphanTrigger.setAttribute('aria-haspopup', 'menu');
+  orphanTrigger.setAttribute('aria-expanded', 'true');
+  orphanTrigger.setAttribute('aria-controls', 'missing-popup-id');
+  nav.appendChild(orphanTrigger);
+  assert.equal(isSidebarHoverRailLocked(doc, nav), false);
+  orphanTrigger.remove();
+
+  const header = doc.createElement('div');
+  header.setAttribute('data-main-content-header', 'true');
+  const headerTrigger = doc.createElement('button');
+  headerTrigger.setAttribute('aria-haspopup', 'menu');
+  headerTrigger.setAttribute('aria-expanded', 'true');
+  headerTrigger.setAttribute('aria-controls', 'header-menu-1');
+  header.appendChild(headerTrigger);
+  doc.body.appendChild(header);
+  const headerMenu = doc.createElement('div');
+  headerMenu.setAttribute('id', 'header-menu-1');
+  headerMenu.setAttribute('role', 'menu');
+  doc.body.appendChild(headerMenu);
+  assert.equal(isSidebarHoverRailLocked(doc, nav), false);
+  headerMenu.remove();
+  header.remove();
+
+  const largeDialog = doc.createElement('div');
+  largeDialog.setAttribute('role', 'dialog');
+  largeDialog.rect = { left: 200, top: 100, width: 520, height: 400, right: 720, bottom: 500 };
+  doc.body.appendChild(largeDialog);
+  assert.equal(isSidebarHoverRailLocked(doc, nav), false);
+  largeDialog.remove();
+
+  const farDialog = doc.createElement('div');
+  farDialog.setAttribute('role', 'dialog');
+  farDialog.rect = { left: 420, top: 80, width: 220, height: 180, right: 640, bottom: 260 };
+  doc.body.appendChild(farDialog);
+  assert.equal(isSidebarHoverRailLocked(doc, nav), false);
+  farDialog.remove();
+
+  const closedAncestor = doc.createElement('div');
+  closedAncestor.setAttribute('data-state', 'closed');
+  const nestedMenu = doc.createElement('div');
+  nestedMenu.setAttribute('role', 'menu');
+  closedAncestor.appendChild(nestedMenu);
+  doc.body.appendChild(closedAncestor);
+  assert.equal(isSidebarHoverRailLocked(doc, nav), false);
+  closedAncestor.remove();
+
+  const fadedMenu = doc.createElement('div');
+  fadedMenu.setAttribute('role', 'menu');
+  fadedMenu.computedStyle.opacity = '0.001';
+  doc.body.appendChild(fadedMenu);
+  assert.equal(isSidebarHoverRailLocked(doc, nav), false);
+  fadedMenu.remove();
 
   rail.dispose();
 });
