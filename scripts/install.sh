@@ -16,17 +16,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PLUGINS_DIR="${HOME}/.gemini/config/plugins"
 TARGET_LINK="${PLUGINS_DIR}/agy-shell"
-LEGACY_LINK="${PLUGINS_DIR}/agy-ui-tweaks"
 
 mkdir -p "$PLUGINS_DIR"
-
-if [ -L "$LEGACY_LINK" ]; then
-  LEGACY_TARGET="$(cd "$(dirname "$LEGACY_LINK")" && cd "$(readlink "$LEGACY_LINK")" 2>/dev/null && pwd || true)"
-  if [ "$LEGACY_TARGET" = "$REPO_DIR" ]; then
-    rm -f "$LEGACY_LINK"
-    echo "Migrated legacy plugin symlink: removed $LEGACY_LINK"
-  fi
-fi
 
 if [ -L "$TARGET_LINK" ]; then
   CURRENT_TARGET="$(cd "$(dirname "$TARGET_LINK")" && cd "$(readlink "$TARGET_LINK")" 2>/dev/null && pwd || true)"

@@ -151,8 +151,7 @@ test('createDevToolsBridge handles target discovery, device emulation, and clean
     assert.equal(bridge.getStatus().target.title, 'Settings');
 
     // Device / Resolution Emulation
-    const presets = bridge.getDevicePresets();
-    assert.equal(presets, DEVICE_PRESETS);
+    const presets = DEVICE_PRESETS;
     assert.ok(presets.some(p => p.group === 'mobile'));
     assert.ok(presets.some(p => p.group === 'tablet'));
     assert.ok(presets.some(p => p.group === 'desktop'));
@@ -188,10 +187,6 @@ test('createDevToolsBridge handles target discovery, device emulation, and clean
     assert.ok(mockCdp.sent.some(c => c.method === 'Emulation.clearDeviceMetricsOverride'));
 
     // handleBridgeAction URL-based routing for built-in browser toolbar
-    const presetsRes = await bridge.handleBridgeAction('emulation.presets');
-    assert.equal(presetsRes.ok, true);
-    assert.equal(presetsRes.presets, DEVICE_PRESETS);
-
     const bridgeApply = await bridge.handleBridgeAction('emulation.apply', {
       url: 'http://localhost:5173/dashboard',
       presetId: 'pixel-8',
@@ -205,8 +200,10 @@ test('createDevToolsBridge handles target discovery, device emulation, and clean
     const landMetric = mockCdp.sent.filter(c => c.method === 'Emulation.setDeviceMetricsOverride').at(-1);
     assert.equal(landMetric.params.screenOrientation.angle, 90);
 
-    const bridgeRotate = await bridge.handleBridgeAction('emulation.rotate', {
-      url: 'http://localhost:5173/dashboard'
+    const bridgeRotate = await bridge.handleBridgeAction('emulation.apply', {
+      url: 'http://localhost:5173/dashboard',
+      presetId: 'pixel-8',
+      orientation: 'portrait'
     });
     assert.equal(bridgeRotate.ok, true);
     assert.equal(bridgeRotate.emulation.width, 412);

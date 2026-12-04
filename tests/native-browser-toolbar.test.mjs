@@ -212,18 +212,6 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
         };
         return { ok: true, emulation: activeEmulation };
       }
-      if (action === 'emulation.rotate') {
-        const prev = activeEmulation || { presetId: 'iphone-15-pro', width: 393, height: 852, deviceScaleFactor: 3, scale: 'auto' };
-        const w = prev.height;
-        const h = prev.width;
-        activeEmulation = {
-          ...prev,
-          width: w,
-          height: h,
-          orientation: w > h ? 'landscape' : 'portrait'
-        };
-        return { ok: true, emulation: activeEmulation };
-      }
       if (action === 'emulation.clear') {
         activeEmulation = null;
         return { ok: true, emulation: null };
