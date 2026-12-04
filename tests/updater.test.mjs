@@ -37,7 +37,7 @@ function createMockGit(state) {
       const lines = (state.commits || []).map(c => `${c.sha}\t${c.subject}`).join('\n');
       return { stdout: lines ? `${lines}\n` : '', stderr: '' };
     }
-    if (cmd === 'pull --ff-only') {
+    if (cmd === `merge --ff-only ${state.upstream}`) {
       state.localCommit = state.remoteCommit;
       state.behindCount = 0;
       return { stdout: 'Updating...\n', stderr: '' };
@@ -122,7 +122,14 @@ test('createUpdater blocks apply on dirty or diverged repos and fast-forwards cl
   const dirtyApply = await dirtyUpdater.apply();
   assert.equal(dirtyApply.ok, false);
   assert.equal(dirtyApply.reason, 'dirty');
-  assert.equal(dirtyMock.calls.some(c => c[0] === 'pull'), false);
+  assert.equal(dirtyApply.hasUpdate, true);
+  assert.equal(dirtyMock.calls.some(c => c[0] === 'merge' || c[0] === 'pull'), false);
+
+  const freshDirtyUpdater = createUpdater({ execGit: createMockGit(dirtyState).execGit });
+  const freshDirtyApply = await freshDirtyUpdater.apply();
+  assert.equal(freshDirtyApply.ok, false);
+  assert.equal(freshDirtyApply.reason, 'dirty');
+  assert.equal(freshDirtyApply.hasUpdate, false);
 
   const divergedState = {
     ...dirtyState,
@@ -141,7 +148,7 @@ test('createUpdater blocks apply on dirty or diverged repos and fast-forwards cl
   const divApply = await divergedUpdater.apply();
   assert.equal(divApply.ok, false);
   assert.equal(divApply.reason, 'diverged');
-  assert.equal(divergedMock.calls.some(c => c[0] === 'pull'), false);
+  assert.equal(divergedMock.calls.some(c => c[0] === 'merge' || c[0] === 'pull'), false);
 
   const cleanState = {
     isGit: true,
@@ -161,5 +168,6 @@ test('createUpdater blocks apply on dirty or diverged repos and fast-forwards cl
   assert.equal(applied.updated, true);
   assert.equal(applied.fromCommit, '111aaaa');
   assert.equal(applied.localCommit, '222bbbb');
-  assert.equal(cleanMock.calls.some(c => c.join(' ') === 'pull --ff-only'), true);
+  assert.equal(cleanMock.calls.some(c => c.join(' ') === 'merge --ff-only origin/main'), true);
+  assert.equal(cleanMock.calls.filter(c => c[0] === 'fetch').length, 1);
 });

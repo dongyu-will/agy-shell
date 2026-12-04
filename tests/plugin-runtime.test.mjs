@@ -439,3 +439,34 @@ test('web-ui enforces token auth, handles settings, reinject, relaunch, and erro
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('web-ui update endpoints preserve fresh action response over cached state.update', async () => {
+  let close = null;
+  try {
+    close = await startSidecarWebUi({
+      port: 0,
+      version: '0.1.0',
+      getState: () => ({
+        settings: {},
+        health: {},
+        update: { ok: true, reason: 'up-to-date', message: 'stale' }
+      }),
+      onUpdateCheck: async () => ({ ok: false, reason: 'busy', message: 'busy' }),
+      onUpdateApply: async () => ({ ok: false, reason: 'busy', message: 'busy' })
+    });
+
+    const checkRes = await fetch(`${close.origin}/api/update/check`, { method: 'POST', body: '{}' });
+    assert.equal(checkRes.status, 200);
+    const checkJson = await checkRes.json();
+    assert.equal(checkJson.update.reason, 'busy');
+    assert.equal(checkJson.update.message, 'busy');
+
+    const applyRes = await fetch(`${close.origin}/api/update/apply`, { method: 'POST', body: '{}' });
+    assert.equal(applyRes.status, 200);
+    const applyJson = await applyRes.json();
+    assert.equal(applyJson.update.reason, 'busy');
+    assert.equal(applyJson.update.message, 'busy');
+  } finally {
+    if (close) await close();
+  }
+});
