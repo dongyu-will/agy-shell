@@ -1,12 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { createSettingsStore, DEFAULT_SETTINGS } from '../lib/settings.mjs';
 import { buildInjectedSource, isHubTarget, isLoopbackHttpsPage } from '../lib/cdp-host.mjs';
 import { startSidecarWebUi } from '../lib/web-ui.mjs';
+
+test('plugin, package, and sidecar JSON manifests are valid and consistent', () => {
+  const readJson = relPath => JSON.parse(readFileSync(new URL(relPath, import.meta.url), 'utf8'));
+  const plugin = readJson('../plugin.json');
+  const pkg = readJson('../package.json');
+  const sidecar = readJson('../sidecars/shell/sidecar.json');
+
+  assert.equal(plugin.name, 'agy-shell');
+  assert.equal(plugin.displayName, 'Agy Shell');
+  assert.equal(pkg.name, 'agy-shell');
+  assert.equal(sidecar.command, 'node');
+  assert.deepEqual(sidecar.args, ['main.mjs']);
+  assert.equal(sidecar.display_name, 'Agy Shell');
+});
 
 test('settings store persists, sanitizes, and notifies subscribers', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-shell-settings-'));
