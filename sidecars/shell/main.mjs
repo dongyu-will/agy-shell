@@ -6,6 +6,7 @@ import { startCdpHost } from '../../lib/cdp-host.mjs';
 import { createDebugLauncher } from '../../lib/debug-launcher.mjs';
 import { createDevToolsBridge } from '../../lib/devtools-bridge.mjs';
 import { createHotReloader, validateBackendEntry } from '../../lib/hot-reload.mjs';
+import { createUpdater } from '../../lib/updater.mjs';
 import { startSidecarWebUi } from '../../lib/web-ui.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -14,6 +15,7 @@ const version = pkg.version || '0.1.0';
 const settingsStore = createSettingsStore();
 const debugLauncher = createDebugLauncher();
 const devtoolsBridge = createDevToolsBridge();
+const updater = createUpdater();
 const cdpHost = startCdpHost({
   version,
   settingsStore,
@@ -23,7 +25,8 @@ const cdpHost = startCdpHost({
 const getState = () => ({
   settings: settingsStore.get(),
   health: cdpHost.getHealth(),
-  launch: debugLauncher.getLaunchInfo()
+  launch: debugLauncher.getLaunchInfo(),
+  update: updater.getStatus()
 });
 
 const closeWebUi = await startSidecarWebUi({
@@ -35,13 +38,16 @@ const closeWebUi = await startSidecarWebUi({
     return {
       settings: next,
       health: cdpHost.getHealth(),
-      launch: debugLauncher.getLaunchInfo()
+      launch: debugLauncher.getLaunchInfo(),
+      update: updater.getStatus()
     };
   },
   onReinject: async () => {
     await cdpHost.reinjectAll();
   },
-  onRelaunch: async () => debugLauncher.relaunchWithDebugPort()
+  onRelaunch: async () => debugLauncher.relaunchWithDebugPort(),
+  onUpdateCheck: () => updater.check(),
+  onUpdateApply: () => updater.apply()
 }).catch(err => {
   console.error('[agy-shell] failed to start web UI:', err);
   return async () => {};

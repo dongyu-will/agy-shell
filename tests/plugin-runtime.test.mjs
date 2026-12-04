@@ -297,7 +297,20 @@ test('web-ui enforces token auth, handles settings, reinject, relaunch, and erro
       onRelaunch: async () => {
         relaunched++;
         return { ok: true, reason: 'scheduled', message: 'scheduled' };
-      }
+      },
+      onUpdateCheck: async () => ({
+        ok: true,
+        hasUpdate: true,
+        canUpdate: true,
+        message: '发现 1 个新提交'
+      }),
+      onUpdateApply: async () => ({
+        ok: true,
+        updated: true,
+        hasUpdate: false,
+        canUpdate: false,
+        message: '已更新到 abc1234'
+      })
     });
 
     const htmlRes = await fetch(`${close.origin}/`);
@@ -305,6 +318,8 @@ test('web-ui enforces token auth, handles settings, reinject, relaunch, and erro
     const html = await htmlRes.text();
     assert.match(html, /Agy Shell/);
     assert.match(html, /内置浏览器顶栏设备分辨率切换/);
+    assert.match(html, /btn-check-update/);
+    assert.match(html, /btn-apply-update/);
     assert.doesNotMatch(html, /data-main-tab/);
     assert.doesNotMatch(html, /panel-devtools/);
     assert.doesNotMatch(html, /powertools/i);
@@ -385,6 +400,28 @@ test('web-ui enforces token auth, handles settings, reinject, relaunch, and erro
     });
     assert.equal(removedDtRes.status, 404);
 
+    const unauthUpdate = await fetch(`${close.origin}/api/update/check`, { method: 'POST', body: '{}' });
+    assert.equal(unauthUpdate.status, 401);
+
+    const updateCheckRes = await fetch(`${close.origin}/api/update/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: '{}'
+    });
+    assert.equal(updateCheckRes.status, 200);
+    const updateCheckJson = await updateCheckRes.json();
+    assert.equal(updateCheckJson.update.hasUpdate, true);
+    assert.equal(updateCheckJson.update.canUpdate, true);
+
+    const updateApplyRes = await fetch(`${close.origin}/api/update/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': 'secret-token' },
+      body: '{}'
+    });
+    assert.equal(updateApplyRes.status, 200);
+    const updateApplyJson = await updateApplyRes.json();
+    assert.equal(updateApplyJson.update.updated, true);
+
     closeNoRelaunch = await startSidecarWebUi({
       port: 0,
       version: '0.1.0',
@@ -392,6 +429,10 @@ test('web-ui enforces token auth, handles settings, reinject, relaunch, and erro
     });
     const noRelaunchRes = await fetch(`${closeNoRelaunch.origin}/api/relaunch`, { method: 'POST', body: '{}' });
     assert.equal(noRelaunchRes.status, 501);
+    const noUpdateCheckRes = await fetch(`${closeNoRelaunch.origin}/api/update/check`, { method: 'POST', body: '{}' });
+    assert.equal(noUpdateCheckRes.status, 501);
+    const noUpdateApplyRes = await fetch(`${closeNoRelaunch.origin}/api/update/apply`, { method: 'POST', body: '{}' });
+    assert.equal(noUpdateApplyRes.status, 501);
   } finally {
     if (close) await close();
     if (closeNoRelaunch) await closeNoRelaunch();

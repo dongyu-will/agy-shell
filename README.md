@@ -32,8 +32,8 @@
    - Adds a single minimalist icon button to the right of the built-in browser URL bar (`[data-testid="browser-url-bar"]`).
    - Opens a lightweight popover (`data-browser-occluder="true"`) supporting Mobile / Tablet / Desktop presets, custom width × height, portrait/landscape orientation toggle, and viewport reset.
 
-4. **Debug-Port Recovery & Control Panel** (`lib/debug-launcher.mjs`, `lib/web-ui.mjs`)
-   - Provides a side-panel **Agy Shell** view to toggle each enhancement live, inspect CDP injection & DOM anchor health, and re-inject on demand.
+4. **Debug-Port Recovery & Control Panel** (`lib/debug-launcher.mjs`, `lib/web-ui.mjs`, `lib/updater.mjs`)
+   - Provides a side-panel **Agy Shell** view to toggle each enhancement live, inspect CDP injection & DOM anchor health, re-inject on demand, and check/apply updates (`git pull --ff-only` with automatic hot reload).
    - If Antigravity was launched without `--remote-debugging-port=0`, offers a two-step confirmed relaunch button and copyable manual launch command.
 
 ## Requirements
@@ -96,6 +96,7 @@ agy-shell/
 │   ├── native-sidebar-rail.mjs        # 48px collapsed rail & hover flyout
 │   ├── native-topbar-tabs.mjs         # Unified & mirrored top-bar tabs
 │   ├── settings.mjs                   # Persistent JSON settings store
+│   ├── updater.mjs                    # In-panel Git update checker & fast-forward pull
 │   └── web-ui.mjs                     # Sidecar control panel HTTP server & UI
 ├── scripts/
 │   ├── install.sh                     # Symlink installer

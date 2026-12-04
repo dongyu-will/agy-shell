@@ -30,8 +30,8 @@
    - 在内置浏览器标签页地址栏（`[data-testid="browser-url-bar"]`）右侧提供固定单图标按钮，点击展开带 `data-browser-occluder="true"` 的极简悬浮面板。
    - 支持手机/平板/桌面预设、自定义宽高、横竖屏切换与一键恢复默认视口。
 
-4. **独立调试端口恢复与状态面板**（`lib/debug-launcher.mjs`、`lib/web-ui.mjs`）
-   - 在侧边栏 **Agy Shell** 面板实时开关各项增强功能，查看 CDP 连接、注入哈希与 DOM 锚点健康度，并支持一键重新注入。
+4. **独立调试端口恢复与状态面板**（`lib/debug-launcher.mjs`、`lib/web-ui.mjs`、`lib/updater.mjs`）
+   - 在侧边栏 **Agy Shell** 面板实时开关各项增强功能，查看 CDP 连接、注入哈希与 DOM 锚点健康度，支持一键重新注入以及面板内「检查更新 / 一键更新」（`git pull --ff-only` 拉取后自动热更新生效）。
    - 若 Antigravity 未开启 `--remote-debugging-port=0`，可通过二次确认按钮一键以调试模式重启，或复制手动启动命令。
 
 ## 环境要求
@@ -94,6 +94,7 @@ agy-shell/
 │   ├── native-sidebar-rail.mjs        # 48px 侧边栏图标轨与悬浮展开
 │   ├── native-topbar-tabs.mjs         # 全屏统一顶栏与收起态镜像标签
 │   ├── settings.mjs                   # 独立配置持久化存储
+│   ├── updater.mjs                    # 面板内检查更新与一键 git pull --ff-only
 │   └── web-ui.mjs                     # Sidecar 控制面板 HTTP 服务与页面
 ├── scripts/
 │   ├── install.sh                     # 软链安装脚本
