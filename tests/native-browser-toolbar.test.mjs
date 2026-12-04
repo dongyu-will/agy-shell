@@ -265,16 +265,17 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
   const badgeEl = popover.querySelector('[data-testid="agy-browser-popover-badge"]');
   const wInput = popover.querySelector('[data-testid="agy-browser-input-w"]');
   const hInput = popover.querySelector('[data-testid="agy-browser-input-h"]');
-  const orientLandscapeBtn = popover.querySelector('[data-testid="agy-browser-orient-landscape"]');
-  const orientPortraitBtn = popover.querySelector('[data-testid="agy-browser-orient-portrait"]');
+  const orientToggleBtn = popover.querySelector('[data-testid="agy-browser-orient-toggle"]');
+  assert.equal(popover.querySelector('[data-testid="agy-browser-orient-portrait"]'), null);
+  assert.equal(popover.querySelector('[data-testid="agy-browser-orient-landscape"]'), null);
+  assert.ok(orientToggleBtn);
 
   // Default open reflects actual current native browser viewport (1120x740 landscape desktop)
   assert.equal(badgeEl.textContent, '原生 1120×740');
   assert.equal(badgeEl.classList.contains('active'), false);
   assert.equal(wInput.value, '1120');
   assert.equal(hInput.value, '740');
-  assert.equal(orientLandscapeBtn.classList.contains('active'), true);
-  assert.equal(orientPortraitBtn.classList.contains('active'), false);
+  assert.equal(orientToggleBtn.getAttribute('data-orientation'), 'landscape');
   assert.equal(popover.querySelector('[data-preset-group="desktop"]').classList.contains('active'), true);
 
   // Switch category tab to mobile and click iPhone 15 Pro preset chip
@@ -290,20 +291,23 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
   assert.equal(devTrigger.className, initialClass);
   assert.equal(devTrigger.children.length, 1);
   assert.match(badgeEl.textContent, /393×852 · 竖屏/);
+  assert.equal(orientToggleBtn.getAttribute('data-orientation'), 'portrait');
   const applyCall = bridgeCalls.find(c => c.action === 'emulation.apply');
   assert.equal(applyCall.params.url, 'https://www.google.com/');
   assert.equal(applyCall.params.presetId, 'iphone-15-pro');
 
-  // Popover orientation toggle switches to landscape (852x393) and back to portrait (393x852)
-  orientLandscapeBtn.click();
+  // Single orientation toggle switches to landscape (852x393) and back to portrait (393x852)
+  orientToggleBtn.click();
   await new Promise(r => setTimeout(r, 10));
   assert.match(badgeEl.textContent, /852×393 · 横屏/);
+  assert.equal(orientToggleBtn.getAttribute('data-orientation'), 'landscape');
   assert.equal(devTrigger.className, initialClass);
   assert.equal(devTrigger.children.length, 1);
 
-  orientPortraitBtn.click();
+  orientToggleBtn.click();
   await new Promise(r => setTimeout(r, 10));
   assert.match(badgeEl.textContent, /393×852 · 竖屏/);
+  assert.equal(orientToggleBtn.getAttribute('data-orientation'), 'portrait');
 
   // Switching category tab to tablet renders iPad Mini preset chip
   const tabletTab = popover.querySelector('[data-preset-group="tablet"]');
@@ -320,7 +324,7 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
   assert.equal(badgeEl.textContent, '原生 1120×740');
   assert.equal(wInput.value, '1120');
   assert.equal(hInput.value, '740');
-  assert.equal(orientLandscapeBtn.classList.contains('active'), true);
+  assert.equal(orientToggleBtn.getAttribute('data-orientation'), 'landscape');
   assert.equal(popover.querySelector('[data-preset-group="desktop"]').classList.contains('active'), true);
   assert.equal(devTrigger.className, initialClass);
   assert.equal(devTrigger.children.length, 1);
