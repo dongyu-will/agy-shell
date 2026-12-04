@@ -59,11 +59,19 @@ async function shutdown(exitCode = 0, { keepInjected = false } = {}) {
   if (shuttingDown) return;
   shuttingDown = true;
   hotReloader?.close?.();
-  await Promise.allSettled([
-    cdpHost.stop({ keepInjected }),
-    devtoolsBridge.dispose(),
-    closeWebUi()
+  let shutdownTimer = null;
+  await Promise.race([
+    Promise.allSettled([
+      cdpHost.stop({ keepInjected }),
+      devtoolsBridge.dispose(),
+      closeWebUi()
+    ]),
+    new Promise(resolve => {
+      shutdownTimer = setTimeout(resolve, 2500);
+      shutdownTimer.unref?.();
+    })
   ]);
+  clearTimeout(shutdownTimer);
   process.exit(exitCode);
 }
 
