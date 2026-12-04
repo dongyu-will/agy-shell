@@ -1,7 +1,7 @@
 {
   "name": "agy-shell",
   "version": "0.1.0",
-  "description": "Zero-dependency native workspace shell enhancements for Antigravity: 48px sidebar hover rail, unified top-bar tabs, and built-in browser device resolution & external DevTools.",
+  "description": "Zero-dependency native workspace shell enhancements for Antigravity: 48px sidebar hover rail, unified top-bar tabs, and built-in browser device resolution switcher.",
   "private": true,
   "type": "module",
   "license": "MIT",

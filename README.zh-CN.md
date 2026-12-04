@@ -26,9 +26,9 @@
    - 右侧辅助面板最大化时，在顶栏统一展示「主对话」与文件/审查/终端/浏览器等原生标签页，支持一键切换；在主对话视图下点击概览行或新建标签页会自动切换回对应辅助面板。
    - 当右侧辅助面板收起时，在主对话顶栏内联镜像展示已打开的辅助标签页，点击即可最大化并直达目标标签。
 
-3. **内置浏览器顶栏设备分辨率与外部 DevTools**（`lib/native-browser-toolbar.mjs`、`lib/devtools-bridge.mjs`）
+3. **内置浏览器顶栏设备分辨率切换**（`lib/native-browser-toolbar.mjs`、`lib/devtools-bridge.mjs`）
    - 在内置浏览器标签页地址栏（`[data-testid="browser-url-bar"]`）右侧提供固定单图标按钮，点击展开带 `data-browser-occluder="true"` 的极简悬浮面板。
-   - 支持手机/平板/桌面预设、自定义宽高、横竖屏切换、恢复默认视口，以及一键在本地 Chrome/Chromium 中打开完整外部 DevTools（远程 SSH 或无 Chrome 时支持获取 `devtools://` 链接）。
+   - 支持手机/平板/桌面预设、自定义宽高、横竖屏切换与一键恢复默认视口。
 
 4. **独立调试端口恢复与状态面板**（`lib/debug-launcher.mjs`、`lib/web-ui.mjs`）
    - 在侧边栏 **Agy Shell** 面板实时开关各项增强功能，查看 CDP 连接、注入哈希与 DOM 锚点健康度，并支持一键重新注入。
@@ -88,7 +88,7 @@ agy-shell/
 │   ├── cdp-host.mjs                   # CDP 目标轮询、脚本注入与双向桥接
 │   ├── client-runtime.js              # 前端注入生命周期与 DOM 监听运行时
 │   ├── debug-launcher.mjs             # 调试端口检测与优雅重启
-│   ├── devtools-bridge.mjs            # 浏览器视口模拟与外部 DevTools 拉起
+│   ├── devtools-bridge.mjs            # 浏览器视口与设备分辨率模拟（CDP）
 │   ├── hot-reload.mjs                 # 两级热更新监听与后端入口预检
 │   ├── native-browser-toolbar.mjs     # 浏览器地址栏设备分辨率悬浮面板
 │   ├── native-sidebar-rail.mjs        # 48px 侧边栏图标轨与悬浮展开

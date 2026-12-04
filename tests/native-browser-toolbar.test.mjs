@@ -228,9 +228,6 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
         activeEmulation = null;
         return { ok: true, emulation: null };
       }
-      if (action === 'devtools.openExternal') {
-        return { ok: true, method: 'http-browser' };
-      }
       return { ok: true };
     }
   });
@@ -328,12 +325,8 @@ test('browser toolbar mounts on browser-url-bar, applies presets with occluder p
   assert.equal(devTrigger.className, initialClass);
   assert.equal(devTrigger.children.length, 1);
 
-  // External DevTools button inside popover calls devtools.openExternal
-  const popExtBtn = popover.querySelector('[data-testid="agy-browser-popover-devtools"]');
-  assert.ok(popExtBtn);
-  popExtBtn.click();
-  await new Promise(r => setTimeout(r, 10));
-  assert.ok(bridgeCalls.some(c => c.action === 'devtools.openExternal' && c.params.url === 'https://www.google.com/'));
+  // External DevTools button is removed
+  assert.equal(popover.querySelector('[data-testid="agy-browser-popover-devtools"]'), null);
 
   // Escape closes popover
   assert.ok(doc.body.querySelector('[data-agy-browser-popover="true"]'));

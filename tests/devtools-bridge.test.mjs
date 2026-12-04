@@ -4,11 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildDevToolsUrls,
   classifyTarget,
   createDevToolsBridge,
   DEVICE_PRESETS,
-  findChromiumBrowser,
   normalizeUrlKey,
   resolveBrowserTarget
 } from '../lib/devtools-bridge.mjs';
@@ -51,21 +49,13 @@ function createMockCdpClient() {
   };
 }
 
-test('classifyTarget, buildDevToolsUrls, normalizeUrlKey, resolveBrowserTarget, and findChromiumBrowser', () => {
+test('classifyTarget, normalizeUrlKey, and resolveBrowserTarget', () => {
   assert.equal(classifyTarget(null), 'skip');
   assert.equal(classifyTarget({ id: '1', type: 'page', url: 'devtools://devtools/bundled/inspector.html' }), 'skip');
   assert.equal(classifyTarget({ id: '2', type: 'page', title: 'My Chat - Antigravity', url: 'https://127.0.0.1:55300/c/abc' }), 'hub');
   assert.equal(classifyTarget({ id: '3', type: 'page', title: 'Example Domain', url: 'https://example.com/' }), 'browser');
   assert.equal(classifyTarget({ id: '4', type: 'webview', title: 'Webview', url: 'http://localhost:3000/' }), 'browser');
   assert.equal(classifyTarget({ id: '5', type: 'iframe', url: 'https://example.com/' }), 'other');
-
-  const urls = buildDevToolsUrls({
-    id: 'page-1',
-    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/page-1',
-    devtoolsFrontendUrl: '/devtools/inspector.html?ws=127.0.0.1:9222/devtools/page/page-1'
-  }, 9222);
-  assert.equal(urls.devtoolsUrl, 'devtools://devtools/bundled/inspector.html?ws=127.0.0.1:9222/devtools/page/page-1');
-  assert.equal(urls.httpDevtoolsUrl, 'http://127.0.0.1:9222/devtools/inspector.html?ws=127.0.0.1:9222/devtools/page/page-1');
 
   assert.deepEqual(normalizeUrlKey('example.com/app?x=1'), {
     exact: 'https://example.com/app?x=1',
@@ -82,17 +72,9 @@ test('classifyTarget, buildDevToolsUrls, normalizeUrlKey, resolveBrowserTarget, 
   assert.equal(resolveBrowserTarget(targetList, 'http://localhost:5173/dashboard?tab=2')?.id, 'web-b');
   assert.equal(resolveBrowserTarget(targetList, 'http://localhost:5173/other')?.id, 'web-b');
   assert.equal(resolveBrowserTarget(targetList, '', 'web-b')?.id, 'web-b');
-
-  const chrome = findChromiumBrowser({
-    platform: 'darwin',
-    env: {},
-    exists: p => p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-  });
-  assert.equal(chrome?.name, 'Google Chrome');
-  assert.equal(findChromiumBrowser({ platform: 'darwin', env: {}, exists: () => false }), null);
 });
 
-test('createDevToolsBridge handles target discovery, device emulation, external DevTools, and cleanup', async () => {
+test('createDevToolsBridge handles target discovery, device emulation, and cleanup', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-shell-dt-'));
   const portFile = join(dir, 'DevToolsActivePort');
   writeFileSync(portFile, '55294\n/devtools/browser/abc\n', 'utf8');
@@ -129,26 +111,18 @@ test('createDevToolsBridge handles target discovery, device emulation, external 
     return { result: { type: 'undefined' } };
   });
 
-  const spawned = [];
   const bridge = createDevToolsBridge({
     portFile,
     platform: 'darwin',
     env: {},
-    exists: p => p === portFile || p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    exists: p => p === portFile,
     fetchImpl: async url => {
       if (url.endsWith('/json/list')) {
         return { ok: true, async json() { return targetsPayload; } };
       }
-      if (url.includes('/devtools/inspector.html')) {
-        return { ok: false, status: 404 };
-      }
       return { ok: false, status: 404 };
     },
-    connectCdpImpl: async () => mockCdp,
-    spawnImpl(cmd, args, opts) {
-      spawned.push({ cmd, args, opts });
-      return { unref() {} };
-    }
+    connectCdpImpl: async () => mockCdp
   });
 
   try {
@@ -175,12 +149,6 @@ test('createDevToolsBridge handles target discovery, device emulation, external 
     });
     assert.equal(bridge.getStatus().target.url, 'http://localhost:5173/settings');
     assert.equal(bridge.getStatus().target.title, 'Settings');
-
-    const ext = await bridge.openExternalDevTools('web-1');
-    assert.equal(ext.ok, true);
-    assert.equal(ext.method, 'chromium-devtools');
-    assert.equal(spawned.length, 1);
-    assert.match(spawned[0].args[0], /^devtools:\/\/devtools\/bundled\/inspector\.html\?ws=/);
 
     // Device / Resolution Emulation
     const presets = bridge.getDevicePresets();
@@ -255,17 +223,6 @@ test('createDevToolsBridge handles target discovery, device emulation, external 
     assert.equal(bridgeStatus.emulation.presetId, 'pixel-8');
     assert.equal(bridgeStatus.emulation.orientation, 'portrait');
 
-    const bridgeUrl = await bridge.handleBridgeAction('devtools.getUrl', {
-      url: 'http://localhost:5173/dashboard'
-    });
-    assert.equal(bridgeUrl.ok, true);
-    assert.match(bridgeUrl.devtoolsUrl, /^devtools:\/\//);
-
-    const bridgeExt = await bridge.handleBridgeAction('devtools.openExternal', {
-      url: 'http://localhost:5173/dashboard'
-    });
-    assert.equal(bridgeExt.ok, true);
-
     const unknownRes = await bridge.handleBridgeAction('unknown.action');
     assert.equal(unknownRes.ok, false);
     assert.match(unknownRes.error, /Unknown bridge action/);
@@ -277,52 +234,6 @@ test('createDevToolsBridge handles target discovery, device emulation, external 
     assert.equal(mockCdp.sent.filter(c => c.method === 'Emulation.clearDeviceMetricsOverride').length >= 2, true);
   } finally {
     await bridge.dispose();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('openExternalDevTools handles SSH and missing-browser fallbacks cleanly', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-shell-dt-ext-'));
-  const portFile = join(dir, 'DevToolsActivePort');
-  writeFileSync(portFile, '55294\n/devtools/browser/abc\n', 'utf8');
-
-  try {
-    const fetchMock = async () => ({
-      ok: true,
-      async json() {
-        return [{
-          id: 'web-1',
-          type: 'page',
-          title: 'Test',
-          url: 'https://example.com/',
-          webSocketDebuggerUrl: 'ws://127.0.0.1:55294/devtools/page/web-1'
-        }];
-      }
-    });
-
-    const sshBridge = createDevToolsBridge({
-      portFile,
-      platform: 'darwin',
-      env: { SSH_CONNECTION: '1.2.3.4 22 5.6.7.8 22' },
-      fetchImpl: fetchMock
-    });
-    const sshRes = await sshBridge.openExternalDevTools();
-    assert.equal(sshRes.ok, false);
-    assert.equal(sshRes.reason, 'remote-ssh');
-    assert.match(sshRes.devtoolsUrl, /^devtools:\/\//);
-
-    const noBrowserBridge = createDevToolsBridge({
-      portFile,
-      platform: 'linux',
-      env: {},
-      exists: p => p === portFile,
-      fetchImpl: fetchMock
-    });
-    const noBrowserRes = await noBrowserBridge.openExternalDevTools();
-    assert.equal(noBrowserRes.ok, false);
-    assert.equal(noBrowserRes.reason, 'no-browser');
-    assert.match(noBrowserRes.devtoolsUrl, /^devtools:\/\//);
-  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

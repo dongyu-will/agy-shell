@@ -304,7 +304,7 @@ test('web-ui enforces token auth, handles settings, reinject, relaunch, and erro
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     assert.match(html, /Agy Shell/);
-    assert.match(html, /内置浏览器顶栏设备分辨率与 DevTools/);
+    assert.match(html, /内置浏览器顶栏设备分辨率切换/);
     assert.doesNotMatch(html, /data-main-tab/);
     assert.doesNotMatch(html, /panel-devtools/);
     assert.doesNotMatch(html, /powertools/i);

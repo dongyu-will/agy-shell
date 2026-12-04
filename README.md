@@ -28,9 +28,9 @@
    - Clicking an overview row or opening a new tab from the main chat view automatically switches back to the corresponding auxiliary panel.
    - When the auxiliary panel is collapsed, mirrors opened auxiliary tabs inline in the main chat top bar—click any tab to maximize and jump straight to it.
 
-3. **Built-In Browser Device Resolution & External Chrome DevTools** (`lib/native-browser-toolbar.mjs`, `lib/devtools-bridge.mjs`)
+3. **Built-In Browser Device Resolution & Orientation Switcher** (`lib/native-browser-toolbar.mjs`, `lib/devtools-bridge.mjs`)
    - Adds a single minimalist icon button to the right of the built-in browser URL bar (`[data-testid="browser-url-bar"]`).
-   - Opens a lightweight popover (`data-browser-occluder="true"`) supporting Mobile / Tablet / Desktop presets, custom width × height, portrait/landscape orientation toggle, viewport reset, and one-click launching of full external Chrome/Chromium DevTools (or copying the `devtools://` URL over remote SSH / when Chrome is unavailable).
+   - Opens a lightweight popover (`data-browser-occluder="true"`) supporting Mobile / Tablet / Desktop presets, custom width × height, portrait/landscape orientation toggle, and viewport reset.
 
 4. **Debug-Port Recovery & Control Panel** (`lib/debug-launcher.mjs`, `lib/web-ui.mjs`)
    - Provides a side-panel **Agy Shell** view to toggle each enhancement live, inspect CDP injection & DOM anchor health, and re-inject on demand.
@@ -90,7 +90,7 @@ agy-shell/
 │   ├── cdp-host.mjs                   # CDP target polling, injection & bridge binding
 │   ├── client-runtime.js              # Injected lifecycle & MutationObserver runtime
 │   ├── debug-launcher.mjs             # --remote-debugging-port detection & relaunch
-│   ├── devtools-bridge.mjs            # Browser viewport emulation & external DevTools
+│   ├── devtools-bridge.mjs            # Browser viewport & device emulation via CDP
 │   ├── hot-reload.mjs                 # Two-tier watcher & backend entry validation
 │   ├── native-browser-toolbar.mjs     # URL-bar device resolution popover
 │   ├── native-sidebar-rail.mjs        # 48px collapsed rail & hover flyout
